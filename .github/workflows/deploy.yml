@@ -187,11 +187,33 @@ jobs:
       - name: Deploy
         env:
           HOST: ${{ secrets.VPS_HOST }}
+          SHA: ${{ github.sha }}
         run: |
-          ssh -F /dev/null \
-            -i ~/.ssh/id_ed25519 \
-            -o IdentitiesOnly=yes \
-            -o BatchMode=yes \
-            -o ConnectTimeout=10 \
-            -o StrictHostKeyChecking=yes \
-            deploy@"$HOST" "/opt/cobros/prod/deploy.sh web ${{ github.sha }}"
+          set -uo pipefail
+          SSH_OPTS=(-F /dev/null -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes \
+            -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes)
+          REMOTE=deploy@"$HOST"
+
+          OUT="$(ssh "${SSH_OPTS[@]}" "$REMOTE" "/opt/cobros/prod/deploy.sh web $SHA" 2>&1)"
+          RC=$?
+          printf '%s\n' "$OUT"
+
+          if [ "$RC" -ne 0 ]; then
+            echo "::group::Diagnostico remoto"
+            ssh "${SSH_OPTS[@]}" "$REMOTE" '
+              set +e
+              echo "## docker"; docker version --format "server={{.Server.Version}}" 2>&1 | head -n 5
+              echo "## compose"; docker compose version 2>&1 | head -n 1
+              echo "## archivos"; ls -la /opt/cobros/prod 2>&1
+              echo "## contenedores"; docker ps -a --filter name=web-prod --filter name=api-prod --format "{{.Names}} | {{.Status}} | {{.Image}}" 2>&1
+              echo "## compose config"; cd /opt/cobros/prod && WEB_TAG=test API_TAG=latest docker compose config 2>&1 | head -n 60
+            ' 2>&1 || true
+            echo "::endgroup::"
+
+            TAIL="$(printf '%s\n' "$OUT" | tail -n 30)"
+            TAIL="${TAIL//'%'/'%25'}"
+            TAIL="${TAIL//$'\r'/}"
+            TAIL="${TAIL//$'\n'/'%0A'}"
+            echo "::error title=deploy.sh fallo (exit $RC)::$TAIL"
+            exit "$RC"
+          fi
