@@ -1,0 +1,34 @@
+# Compose de produccion (VPS).
+# - La web se despliega siempre.
+# - La API vive bajo el perfil "api": no se pullea ni se levanta en un deploy solo-web.
+#   Se activa con COMPOSE_PROFILES=api (lo hace deploy.sh en modo api).
+name: cobranza-prod
+
+services:
+  web:
+    image: ghcr.io/pinolerosoftware/cobranza-web:${WEB_TAG:?WEB_TAG no definido}
+    container_name: web-prod
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 48m
+    networks: [edge]
+
+  api:
+    profiles: ["api"]
+    image: ghcr.io/pinolerosoftware/cobranza-api:${API_TAG:?API_TAG no definido}
+    container_name: api-prod
+    restart: unless-stopped
+    env_file: api.env
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 600m
+    networks: [edge, db]
+
+networks:
+  edge: { external: true }
+  db:   { external: true }

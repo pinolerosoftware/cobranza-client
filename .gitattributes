@@ -1,0 +1,6 @@
+# Archivos que se copian al VPS y se ejecutan como shell: forzar LF.
+deploy/prod/deploy.sh          text eol=lf
+deploy/prod/docker-compose.yml text eol=lf
+
+# Workflows de GitHub Actions: forzar LF.
+.github/workflows/*.yml        text eol=lf

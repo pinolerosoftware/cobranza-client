@@ -137,6 +137,53 @@ jobs:
           echo "::error::Could not reach ${HOST}:22 over Tailscale"
           exit 1
 
+      - name: Login VPS to GHCR (optional)
+        env:
+          HOST: ${{ secrets.VPS_HOST }}
+          GHCR_USER: ${{ secrets.GHCR_USER }}
+          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GHCR_TOKEN:-}" ]; then
+            echo "GHCR_TOKEN no configurado; se omite docker login (se usa el auth existente en el VPS)."
+            exit 0
+          fi
+          USER_NAME="${GHCR_USER:-${{ github.actor }}}"
+          printf '%s' "$GHCR_TOKEN" | ssh -F /dev/null \
+            -i ~/.ssh/id_ed25519 \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            -o ConnectTimeout=10 \
+            -o StrictHostKeyChecking=yes \
+            deploy@"$HOST" "docker login ghcr.io -u '$USER_NAME' --password-stdin"
+
+      - name: Sync deploy files to VPS
+        env:
+          HOST: ${{ secrets.VPS_HOST }}
+        run: |
+          set -euo pipefail
+          SSH_OPTS=(-F /dev/null -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes \
+            -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes)
+          REMOTE=deploy@"$HOST"
+
+          # Guarda la version anterior antes de sobrescribir.
+          ssh "${SSH_OPTS[@]}" "$REMOTE" \
+            "cp /opt/cobros/prod/deploy.sh /opt/cobros/prod/deploy.sh.bak 2>/dev/null || true; \
+             cp /opt/cobros/prod/docker-compose.yml /opt/cobros/prod/docker-compose.yml.bak 2>/dev/null || true"
+
+          scp "${SSH_OPTS[@]}" deploy/prod/docker-compose.yml "$REMOTE":/opt/cobros/prod/docker-compose.yml.new
+          scp "${SSH_OPTS[@]}" deploy/prod/deploy.sh "$REMOTE":/opt/cobros/prod/deploy.sh.new
+
+          # Normaliza CRLF, valida la sintaxis y recien entonces reemplaza (atomico).
+          ssh "${SSH_OPTS[@]}" "$REMOTE" \
+            "set -e; \
+             sed -i 's/\r$//' /opt/cobros/prod/deploy.sh.new; \
+             chmod +x /opt/cobros/prod/deploy.sh.new; \
+             bash -n /opt/cobros/prod/deploy.sh.new; \
+             mv /opt/cobros/prod/deploy.sh.new /opt/cobros/prod/deploy.sh; \
+             mv /opt/cobros/prod/docker-compose.yml.new /opt/cobros/prod/docker-compose.yml; \
+             echo 'deploy.sh y docker-compose.yml sincronizados'"
+
       - name: Deploy
         env:
           HOST: ${{ secrets.VPS_HOST }}
