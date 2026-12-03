@@ -194,18 +194,24 @@ jobs:
             -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes)
           REMOTE=deploy@"$HOST"
 
-          OUT="$(ssh "${SSH_OPTS[@]}" "$REMOTE" "/opt/cobros/prod/deploy.sh web $SHA" 2>&1)"
-          RC=$?
+          if OUT="$(ssh "${SSH_OPTS[@]}" "$REMOTE" "/opt/cobros/prod/deploy.sh web $SHA" 2>&1)"; then
+            RC=0
+          else
+            RC=$?
+          fi
           printf '%s\n' "$OUT"
 
           if [ "$RC" -ne 0 ]; then
             echo "::group::Diagnostico remoto"
             ssh "${SSH_OPTS[@]}" "$REMOTE" '
               set +e
+              cd /opt/cobros/prod 2>/dev/null
               echo "## docker"; docker version --format "server={{.Server.Version}}" 2>&1 | head -n 5
               echo "## compose"; docker compose version 2>&1 | head -n 1
               echo "## archivos"; ls -la /opt/cobros/prod 2>&1
-              echo "## contenedores"; docker ps -a --filter name=web-prod --filter name=api-prod --format "{{.Names}} | {{.Status}} | {{.Image}}" 2>&1
+              echo "## contenedores"; docker ps -a --filter name=web-prod --filter name=api-prod --filter name=backup --format "{{.Names}} | {{.Status}} | {{.Image}}" 2>&1
+              echo "## backup"; docker inspect backup --format "status={{.State.Status}}" 2>&1
+              echo "## api.env"; ls -la api.env api.env.example 2>&1
               echo "## compose config"; cd /opt/cobros/prod && WEB_TAG=test API_TAG=latest docker compose config 2>&1 | head -n 60
             ' 2>&1 || true
             echo "::endgroup::"

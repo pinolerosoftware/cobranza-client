@@ -56,11 +56,11 @@ if [ ! -f api.env ] && [ -f api.env.example ]; then
   echo "Creado api.env desde api.env.example (revisar antes de desplegar la API)"
 fi
 
-# Backup previo a cualquier cambio de esquema, solo si el contenedor existe.
-if docker inspect -f '{{.State.Running}}' backup >/dev/null 2>&1; then
+# Backup previo a cualquier cambio de esquema, solo si el contenedor esta corriendo.
+if [ "$(docker inspect -f '{{.State.Running}}' backup 2>/dev/null || true)" = "true" ]; then
   docker exec backup /backup.sh --once
 else
-  echo "Contenedor 'backup' no presente; se omite el backup"
+  echo "Contenedor 'backup' no disponible; se omite el backup"
 fi
 
 if ! docker compose pull; then
