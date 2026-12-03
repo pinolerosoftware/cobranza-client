@@ -84,16 +84,32 @@ jobs:
           chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
 
           # The private key must parse and must not require a passphrase.
-          if ! ssh-keygen -y -f ~/.ssh/id_ed25519 </dev/null >/dev/null 2>&1; then
-            echo "::error::DEPLOY_SSH_KEY is not a valid private key, or it is passphrase-protected"
+          FIRST_LINE="$(head -n 1 ~/.ssh/id_ed25519)"
+          if ! ssh-keygen -y -f ~/.ssh/id_ed25519 </dev/null >/tmp/deploy_key.pub 2>/tmp/deploy_key.err; then
+            echo "::error::DEPLOY_SSH_KEY could not be used as a private key"
+            echo "--- diagnostics (no private material is printed) ---"
+            echo "bytes: $(wc -c < ~/.ssh/id_ed25519) lines: $(wc -l < ~/.ssh/id_ed25519)"
+            echo "first line: ${FIRST_LINE:0:80}"
+            case "$FIRST_LINE" in
+              ssh-*|ecdsa-*|sk-*)
+                echo "::error::DEPLOY_SSH_KEY contains a PUBLIC key. Put the PRIVATE key in the secret."
+                ;;
+            esac
+            if grep -qiE 'passphrase|decrypt' /tmp/deploy_key.err; then
+              echo "::error::DEPLOY_SSH_KEY is passphrase-protected. CI needs a key without a passphrase."
+            elif grep -qi 'invalid format' /tmp/deploy_key.err; then
+              echo "::error::DEPLOY_SSH_KEY is corrupted or is not an OpenSSH private key."
+            fi
+            echo "ssh-keygen said:"
+            cat /tmp/deploy_key.err
             exit 1
           fi
 
           # Public data only, safe to print. Use it to authorize the key on the server.
           echo "DEPLOY_SSH_KEY fingerprint:"
-          ssh-keygen -lf ~/.ssh/id_ed25519
+          ssh-keygen -lf /tmp/deploy_key.pub
           echo "Public key derived from DEPLOY_SSH_KEY (add it to the deploy user's authorized_keys if missing):"
-          ssh-keygen -y -f ~/.ssh/id_ed25519 </dev/null
+          cat /tmp/deploy_key.pub
 
           # The pinned host key must match the exact host we are going to connect to.
           if ! ssh-keygen -F "$HOST" -f ~/.ssh/known_hosts >/dev/null 2>&1; then
