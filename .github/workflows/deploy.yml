@@ -64,14 +64,71 @@ jobs:
           tags: tag:ci
           targets: ${{ secrets.VPS_HOST }}
 
-      - name: Deploy
+      - name: Prepare and validate deploy credentials
         env:
           KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           KNOWN: ${{ secrets.VPS_KNOWN_HOSTS }}
           HOST: ${{ secrets.VPS_HOST }}
         run: |
+          set -euo pipefail
           mkdir -p ~/.ssh
-          echo "$KEY" > ~/.ssh/id_ed25519 && chmod 600 ~/.ssh/id_ed25519
-          echo "$KNOWN" > ~/.ssh/known_hosts
-          ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes \
+
+          # Fail fast with a readable message instead of a cryptic ssh error.
+          [ -n "${HOST:-}" ]  || { echo "::error::Missing secret VPS_HOST"; exit 1; }
+          [ -n "${KEY:-}" ]   || { echo "::error::Missing secret DEPLOY_SSH_KEY"; exit 1; }
+          [ -n "${KNOWN:-}" ] || { echo "::error::Missing secret VPS_KNOWN_HOSTS"; exit 1; }
+
+          # Normalize CRLF: secrets copied from Windows break ssh parsing.
+          printf '%s\n' "$KEY"   | tr -d '\r' > ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN" | tr -d '\r' > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
+
+          # The private key must parse and must not require a passphrase.
+          if ! ssh-keygen -y -f ~/.ssh/id_ed25519 </dev/null >/dev/null 2>&1; then
+            echo "::error::DEPLOY_SSH_KEY is not a valid private key, or it is passphrase-protected"
+            exit 1
+          fi
+
+          # Public data only, safe to print. Use it to authorize the key on the server.
+          echo "DEPLOY_SSH_KEY fingerprint:"
+          ssh-keygen -lf ~/.ssh/id_ed25519
+          echo "Public key derived from DEPLOY_SSH_KEY (add it to the deploy user's authorized_keys if missing):"
+          ssh-keygen -y -f ~/.ssh/id_ed25519 </dev/null
+
+          # The pinned host key must match the exact host we are going to connect to.
+          if ! ssh-keygen -F "$HOST" -f ~/.ssh/known_hosts >/dev/null 2>&1; then
+            echo "::error::VPS_KNOWN_HOSTS has no entry for host '$HOST'"
+            exit 1
+          fi
+          echo "VPS_KNOWN_HOSTS contains an entry for '$HOST'"
+
+      - name: Verify Tailscale connectivity
+        env:
+          HOST: ${{ secrets.VPS_HOST }}
+        run: |
+          set -euo pipefail
+          sudo tailscale status | head -n 20 || true
+
+          for attempt in $(seq 1 12); do
+            if timeout 5 bash -c "exec 3<>/dev/tcp/${HOST}/22" 2>/dev/null; then
+              echo "TCP port 22 reachable on ${HOST} (attempt ${attempt})"
+              exit 0
+            fi
+            echo "Attempt ${attempt}/12: ${HOST}:22 not reachable yet, retrying in 10s..."
+            sleep 10
+          done
+
+          echo "::error::Could not reach ${HOST}:22 over Tailscale"
+          exit 1
+
+      - name: Deploy
+        env:
+          HOST: ${{ secrets.VPS_HOST }}
+        run: |
+          ssh -F /dev/null \
+            -i ~/.ssh/id_ed25519 \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            -o ConnectTimeout=10 \
+            -o StrictHostKeyChecking=yes \
             deploy@"$HOST" "/opt/cobros/prod/deploy.sh web ${{ github.sha }}"
