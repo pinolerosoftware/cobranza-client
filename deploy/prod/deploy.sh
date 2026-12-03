@@ -2,8 +2,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-MODE=${1:?Uso: deploy.sh {api|web} <sha>}
-SHA=${2:?Uso: deploy.sh {api|web} <sha>}
+MODE=${1:?Uso: deploy.sh api-or-web SHA}
+SHA=${2:?Uso: deploy.sh api-or-web SHA}
 
 case "$MODE" in
   api|web) ;;
